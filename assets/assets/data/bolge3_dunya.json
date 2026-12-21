@@ -29,7 +29,7 @@
  "yolNoktalari": [
   {
    "id": "b3_yol1",
-   "ad": "Yeni Rektörlük Binası yolu (1)",
+   "ad": "Rektörlük yolu (1)",
    "konum": [
     -24.53,
     1.5,
@@ -40,7 +40,7 @@
   },
   {
    "id": "b3_yol2",
-   "ad": "Yeni Rektörlük Binası yolu (2)",
+   "ad": "Rektörlük yolu (2)",
    "konum": [
     -3.01,
     1.5,
@@ -51,7 +51,7 @@
   },
   {
    "id": "b3_yol3",
-   "ad": "Yeni Rektörlük Binası yolu (3)",
+   "ad": "Rektörlük yolu (3)",
    "konum": [
     51.8,
     1.5,
@@ -62,7 +62,7 @@
   },
   {
    "id": "b3_yol4",
-   "ad": "Yeni Rektörlük Binası yolu (4)",
+   "ad": "Rektörlük yolu (4)",
    "konum": [
     -64.36,
     1.5,
@@ -128,7 +128,7 @@
   },
   {
    "id": "b3_yol10",
-   "ad": "Yeni Rektörlük Binası yolu (10)",
+   "ad": "Rektörlük yolu (10)",
    "konum": [
     141.25,
     1.5,

@@ -45,8 +45,8 @@
   <div id="katmanlar" class="cam" hidden>
     <label><input type="checkbox" id="kCephe"> Cephe durumu</label>
     <label><input type="checkbox" id="kKarbon"> Karbon yoğunluğu</label>
-    <label><input type="checkbox" id="kYol" checked> Yol noktaları</label>
-    <label><input type="checkbox" id="kBolge" checked> Bölgeler</label>
+    <label><input type="checkbox" id="kYol"> Yol noktaları</label>
+    <label><input type="checkbox" id="kBolge"> Bölgeler</label>
     <label><input type="checkbox" id="kEtiket" checked> Yer adları</label>
     <label><input type="checkbox" id="kBina" checked> 3B binalar</label>
     <label><input type="checkbox" id="kAgac" checked> Ağaçlar</label>
@@ -92,7 +92,7 @@
 // önbelleği eski veri.js/ikiz.js'i (bina adları, girişler) vermesin. Telefonda (uygulama içi dosya) sorma atlanır.
 (async () => {
   const stiller = ['vendor/maplibre-gl.css', 'ikiz.css'];
-  const betikler = ['vendor/maplibre-gl.js', 'veri.js', 'yol_noktalari.js', 'modeller.js', 'agaclar.js', 'adlar.js', 'ikiz.js'];
+  const betikler = ['vendor/maplibre-gl.js', 'veri.js', 'kot.js', 'peyzaj.js', 'zemin.js', 'yol_noktalari.js', 'modeller.js', 'agaclar.js', 'adlar.js', 'ikiz.js'];
   if (/^https?:$/.test(location.protocol)) {
     await Promise.all([...stiller, ...betikler].map((u) => fetch(u, { cache: 'no-cache' }).catch(() => {})));
     for (const u of stiller) {

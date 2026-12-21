@@ -1,4 +1,4 @@
-// Bütün kampüsün izometrik dijital ikizi: uydu + arazi + OSM binaları. Flutter'la "Ikiz" kanalı ve window.ikiz ile konuşur.
+// Kampüs: yerel vektör yüzeyleri, sayısal arazi, Blender ve OSM modelleri.
 (() => {
   const V = window.IKIZ_VERI;
   const $ = (id) => document.getElementById(id);
@@ -35,14 +35,14 @@
   if (HATA_AYIKLA) for (const id of ['hFps', 'hDpr']) $(id).hidden = false;
 
   // Betikler inmediyse (bozuk önbellek, yarım kurulum) sebebi doğru söylenir; eskiden "WebGL yok" deniyordu
-  if (!window.maplibregl || !V || !window.IKIZ_YOL || !window.IKIZ_MODEL) {
+  if (!window.maplibregl || !V || !window.IKIZ_YOL || !window.IKIZ_MODEL || !window.IkizZemin || !window.IKIZ_KOT) {
     console.error('ikiz: betik eksik', { maplibre: !!window.maplibregl, veri: !!V, yol: !!window.IKIZ_YOL, model: !!window.IKIZ_MODEL });
     uyariGoster(dl('Harita dosyaları yüklenemedi. Sayfayı yenileyin; sürerse uygulamayı yeniden başlatın.',
       'The map files failed to load. Reload the page; if it persists, restart the app.'));
     return;
   }
 
-  // Yalnızca kampüs: sınırın dışındaki çevre binaları, etiketleri ve uydu görüntüsü gizlenir (katmanlardan açılabilir)
+  // Yalnızca kampüs: dışarıdaki binalar ve etiketler gizlenir.
   const SINIR = V.sinir.geometry.coordinates[0];
   function sinirIcinde([x, y]) {
     let ic = false;
@@ -55,35 +55,21 @@
   const sinirKutu = SINIR.reduce((k, [x, y]) => [Math.min(k[0], x), Math.min(k[1], y), Math.max(k[2], x), Math.max(k[3], y)], [180, 90, -180, -90]);
   let cevreAcik = false;
 
-  const UYDU = {
-    type: 'raster',
-    tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-    tileSize: 256,
-    maxzoom: 18,
-    attribution: 'Uydu: Esri, Maxar, Earthstar Geographics',
-  };
-  // Kampüs görünümünde uydu paftaları yalnızca kampüs kutusundan iner (dışarısı zaten örtülü); "Kampüs çevresi" açılınca
-  // sınırsız kaynağa geçilir
-  const UYDU_KAMPUS = { ...UYDU, bounds: [sinirKutu[0] - 0.002, sinirKutu[1] - 0.002, sinirKutu[2] + 0.002, sinirKutu[3] + 0.002] };
+  window.IkizZemin.kur();
   const DEM = {
     type: 'raster-dem',
-    tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png'],
+    tiles: ['kampuskot://{z}/{x}/{y}'], minzoom: 10, bounds: [38.395,38.295,38.478,38.368],
     encoding: 'terrarium',
     tileSize: 256,
     maxzoom: 14,
     attribution: 'Yükselti: Mapzen/AWS Terrain Tiles',
   };
   const ARAZI = { source: 'dem', exaggeration: 1 };
-  // Uydu inmezse zemin bu düz renkle görünür (siyah ya da boş değil)
-  const ZEMIN_RENK = '#d3d8c6';
-  // Sunum sahnesi. Gündüz: kampüsün çevresi de uydu görüntüsüdür ama üstünde açık bir tül vardır (kampüs öne çıkar,
-  // çevre aydınlık ve gerçekçi kalır), gökyüzü açık mavi, uzaklar açık sise karışır. Gece: çevre koyu, düz zemin.
-  const SAHNE = { zemin: '#f2efe6', zeminTul: 0.5, geceZemin: '#03070e', sis: '#e3e9ec', ufuk: '#e8eff4', gok: '#8dbbe6' };
+  const ZEMIN_RENK = '#91a678';
+  const SAHNE = { zemin: '#a2b393', zeminTul: 1, geceZemin: '#071020', sis: '#e3e9ec', ufuk: '#e8eff4', gok: '#8dbbe6' };
   // açılış kamerası; merkez ve yakınlık kampusKamerasi() ile ekrana göre hesaplanır
-  const ACILIS = { center: [38.4405, 38.3285], zoom: 15.15, pitch: 58, bearing: 15 };
-  // uydu yeşilleri zaten doygun: artırınca çimenler yapay, fosforlu durur
-  const UYDU_DOYGUNLUK = -0.04;
-  const TAC_ALTI = '#33402a';
+  const ACILIS = { center: [38.4405, 38.3285], zoom: 15.15, pitch: 50, bearing: 168 };
+
 
   const CEPHE_RENK = ['#43a047', '#f9a825', '#e53935'];
   // varsayılan görünümdeki durum tonları (ikiz.css'teki --is ve --asinmis-ton ile aynı)
@@ -141,13 +127,63 @@
   const ekranDpr = (ust) => Math.max(0.6,
     Math.min(devicePixelRatio, ust, Math.sqrt(PIKSEL_BUTCE / Math.max(1, innerWidth * innerHeight))));
 
-  // Bina gölgesi taban izinin kaydırılmasıdır: güneşin tersine, alçak güneşte uzar (en çok 3 kat). Haritada x doğu,
-  // y güney (piksel); güneş vektöründe y kuzey. Katsayılar eski sabit gölgeyle (z14'te ~1, z19'da ~31 px) aynı boyu verir.
-  function golgeKaymasi(v) {
-    let x = -v[0] / v[2], y = -v[1] / v[2];
-    const l = Math.hypot(x, y), en = 1.1;
-    if (l > en) { x *= en / l; y *= en / l; }
-    return ['interpolate', ['exponential', 2], ['zoom'], 14, ['literal', [x * 0.975, -y * 0.975]], 19, ['literal', [x * 30.6, -y * 30.6]]];
+  // Güneşe dik eksende bina köşelerinden kesit al. Her kesiti gölge boyu
+  // kadar uzatıp birleştir. Böylece L/U bloklar ve avlular tek kutuya dönüşmez.
+  const GUNES = [.5,-.5,Math.SQRT1_2];
+  let sonGolge = '';
+  function golgeGeometrisi(v) {
+    const r = Math.hypot(v[0],v[1]) || 1e-8;
+    const a = -v[0]/r, b = -v[1]/r, oran = Math.min(3,r/Math.max(.01,v[2]));
+    const [lon,lat] = V.merkez, kx = 111320*Math.cos(lat*Math.PI/180);
+    const geri = (u,t) => [lon+(a*t-b*u)/kx,lat+(b*t+a*u)/110540];
+    const features = [], izler = new Set();
+    for (const f of V.binalar.features) {
+      // Aynı bina iki bölge dosyasında yer alabilir. Ayrı kanatları koru.
+      if (f.properties.oid) {
+        const id = f.properties.oid + JSON.stringify(f.geometry.coordinates);
+        if (izler.has(id)) continue;
+        izler.add(id);
+      }
+      const boy = (f.properties.h || 6)*oran;
+      if (boy < .05) continue;
+      const kenar = [], kesit = new Set(), parca = [];
+      for (const ring of f.geometry.coordinates) {
+        let once;
+        for (const [lng,lt] of ring) {
+          const x=(lng-lon)*kx, y=(lt-lat)*110540;
+          const u=a*y-b*x, t=a*x+b*y;
+          kesit.add(u);
+          if (once && Math.abs(once[0]-u)>1e-7) kenar.push([once[0],u,once[1],(t-once[1])/(u-once[0])]);
+          once=[u,t];
+        }
+      }
+      const xs = [...kesit].sort((x,y)=>x-y);
+      for (let i=1;i<xs.length;i++) {
+        const l=xs[i-1], h=xs[i], m=(l+h)*.5;
+        if (h-l<.001) continue;
+        const hits=[];
+        for (const [x,y,t,k] of kenar) if ((x<m)!==(y<m)) hits.push([t+(l-x)*k,t+(h-x)*k]);
+        hits.sort((x,y)=>x[0]+x[1]-y[0]-y[1]);
+        for (let j=0;j+1<hits.length;j+=2) {
+          const start=hits[j];
+          let end=hits[j+1];
+          while (j+3<hits.length && hits[j+2][0]+hits[j+2][1]<=end[0]+end[1]+2*boy) {
+            j+=2; end=hits[j+1];
+          }
+          const p=geri(l,start[0]);
+          parca.push([[p,geri(h,start[1]),geri(h,end[1]+boy),geri(l,end[0]+boy),p]]);
+        }
+      }
+      if (parca.length) features.push({type:'Feature',properties:{ic:f.properties.ic},
+        geometry:{type:'MultiPolygon',coordinates:parca}});
+    }
+    sonGolge=v.map(x=>x.toFixed(3)).join();
+    return {type:'FeatureCollection',features};
+  }
+  function golgeGuncelle() {
+    if (!gece && sonGolge!==gunes.v.map(x=>x.toFixed(3)).join()) {
+      harita.getSource('izdusus').setData(golgeGeometrisi(gunes.v));
+    }
   }
 
   let harita;
@@ -156,7 +192,7 @@
       container: 'harita',
       attributionControl: false,
       minZoom: 12.8,   // dar, uzun ekranda kampüsün tamamı ~13,3'te sığar
-      maxZoom: 19,   // uydu görüntüsü z18; daha yakında bulanıklaşır
+      maxZoom: 20.4,
       maxPitch: 78,
       maxBounds: [[sinirKutu[0] - 0.02, sinirKutu[1] - 0.016], [sinirKutu[2] + 0.02, sinirKutu[3] + 0.016]],
       canvasContextAttributes: { antialias: true },
@@ -171,24 +207,22 @@
         // boya geçişi anlık: arazi dokuları geçişin ilk karesinde (henüz aydınlıkken) saklanıp gece modunu bozuyordu
         transition: { duration: 0, delay: 0 },
         sources: {
-          uydu: UYDU_KAMPUS,
-          'uydu-cevre': UYDU,
+          peyzaj: window.IkizZemin.kaynak,
           dem: DEM,
+          izdusus: { type: 'geojson', data: golgeGeometrisi(GUNES), tolerance: 0, maxzoom: 18 },
           binalar: { type: 'geojson', data: V.binalar, attribution: '© OpenStreetMap katkıda bulunanlar' },
           yollar: { type: 'geojson', data: V.yollar },
           bolgeler: { type: 'geojson', data: V.bolgeler },
-          sinir: { type: 'geojson', data: V.sinir, attribution: window.IKIZ_AGAC ? 'Ağaçlar: Meta & WRI taç yüksekliği (CC BY 4.0), bahçeler uydu görüntüsünden' : undefined },
+          sinir: { type: 'geojson', data: V.sinir, attribution: window.IKIZ_AGAC ? 'Ağaçlar: Meta & WRI taç yüksekliği (CC BY 4.0), OSM ve Blender' : undefined },
           dis: { type: 'geojson', data: DIS },
-          taclar: { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: (window.IKIZ_AGAC && window.IKIZ_AGAC.tac) || { type: 'MultiPolygon', coordinates: [] } } },
+
         },
         terrain: ARAZI,
         sky: { 'sky-color': SAHNE.gok, 'horizon-color': SAHNE.ufuk, 'fog-color': SAHNE.sis, 'fog-ground-blend': 0.55, 'horizon-fog-blend': 0.7, 'sky-horizon-blend': 0.8, 'atmosphere-blend': 0 },
         light: { anchor: 'map', position: [1.3, 215, 42], color: '#fff6e6', intensity: 0.42 },
         layers: [
           { id: 'zemin', type: 'background', paint: { 'background-color': ZEMIN_RENK } },
-          { id: 'uydu', type: 'raster', source: 'uydu', paint: { 'raster-fade-duration': 0, 'raster-contrast': 0.08, 'raster-saturation': UYDU_DOYGUNLUK } },
-          // fotoğraftaki ağaç lekeleri (3B taçların altı) gölge tonuna boyanır: eğik bakışta yere dökülmüş çimen/ot gibi durmaz
-          { id: 'tac-alti', type: 'fill', source: 'taclar', paint: { 'fill-color': TAC_ALTI, 'fill-opacity': 0.5, 'fill-antialias': true, 'fill-outline-color': 'rgba(0,0,0,0)' } },
+          ...window.IkizZemin.katmanlar,
           // gece yolları örtünün altında: kampüs dışında kalan parçaları görünmez (çevre açılınca örtü kalkar)
           { id: 'gece-yol-isik', type: 'line', source: 'yollar', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
             paint: { 'line-color': '#ffb15c', 'line-blur': 5, 'line-opacity': 0.55,
@@ -198,12 +232,13 @@
               'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, ['match', ['get', 's'], 1, 1.2, 2, 0.7, 0.3], 19, ['match', ['get', 's'], 1, 8, 2, 5, 2]] } },
           { id: 'dis', type: 'fill', source: 'dis', paint: { 'fill-color': SAHNE.zemin, 'fill-opacity': SAHNE.zeminTul, 'fill-antialias': false } },
           { id: 'sinir-isik', type: 'line', source: 'sinir', paint: { 'line-color': '#5fdccb', 'line-width': 9, 'line-blur': 7, 'line-opacity': 0.4 } },
-          // Bina gölgesi: taban izi güneşin ters yönüne (kuzeybatı, uydu görüntüsündeki gölgelerle aynı) kaydırılır
-          { id: 'golge', type: 'fill', source: 'binalar', filter: icFiltre(),
-            paint: { 'fill-color': '#0a1020', 'fill-opacity': 0.1, 'fill-translate-anchor': 'map',
-              'fill-translate': golgeKaymasi([0.45, -0.55, 0.7]) } },   // GUNES ile aynı (o daha aşağıda tanımlı)
+          { id: 'temas', type: 'line', source: 'binalar', filter: icFiltre(), paint: {
+            'line-color':'#2e2924', 'line-blur': 2.5, 'line-opacity':0.32,
+            'line-width':['interpolate',['exponential',2],['zoom'],14,0.55,20,35] } },
+          { id: 'golge', type: 'fill', source: 'izdusus', filter: icFiltre(),
+            paint: { 'fill-color': '#11263d', 'fill-opacity': .43, 'fill-antialias': false } },
           { id: 'bolge-dolgu', type: 'fill', source: 'bolgeler', paint: { 'fill-color': '#5fdccb', 'fill-opacity': 0 } },
-          { id: 'bolge-cizgi', type: 'line', source: 'bolgeler', paint: { 'line-color': '#5fdccb', 'line-width': 1.4, 'line-opacity': 0.55, 'line-dasharray': [3, 2] } },
+          { id: 'bolge-cizgi', layout: {visibility:'none'}, type: 'line', source: 'bolgeler', paint: { 'line-color': '#5fdccb', 'line-width': 1.4, 'line-opacity': 0.55, 'line-dasharray': [3, 2] } },
           // yolunda iş süren bölgeler: turuncu tül ve kenar (isaretAyarla süzgeci günceller)
           { id: 'bolge-is', type: 'fill', source: 'bolgeler', filter: ['in', ['get', 'id'], ['literal', []]],
             paint: { 'fill-color': IS_TON, 'fill-opacity': 0.16 } },
@@ -232,6 +267,15 @@
   // Arazi açıkken MapLibre kamera her oynadığında araziyi iki kez daha, derinlik ve koordinat dokularına çizer. Bunlar
   // yalnızca maplibregl.Marker'ın örtülmesi ve imleçle yer seçimi içindir; burada Marker yok, seçim (sürükleme, tıklama)
   // ise gerektiğinde kesin=true ile kendisi çizdirir. Hareketli kare 1600×900'de ~31'den ~25 ms'ye iner.
+  // Eğik bakışta gökyüzünden gelen dağınık ışığı uzak zemine ve yapılara
+  // birlikte uygula. Etiketleri ve ekran düğmelerini örtmez.
+  const ufuk = document.createElement('div');
+  ufuk.style.cssText='position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,rgba(211,227,239,.85),rgba(207,222,234,.27) 30%,transparent 67%)';
+  harita.getCanvas().after(ufuk);
+  function pusAyarla() {
+    ufuk.style.opacity=gece ? '0' : String(Math.min(.91,Math.max(0,(harita.getPitch()-31)/48))**1.6);
+  }
+  harita.on('pitch',pusAyarla);
   const ressam = harita.painter;
   if (ressam && typeof ressam.maybeDrawDepthAndCoords === 'function') {
     const asil = ressam.maybeDrawDepthAndCoords;
@@ -242,8 +286,16 @@
   // durdurur; burada yalnızca görünen işaretlerin konumu yazılır. Sürükleme haritaya geçsin diye tuval kabındadırlar.
   const noktalar = [];
 
+  function izdusus(n) {
+    if (!n.yukseklik || !model.gorunur || !harita.transform.locationToScreenPoint) return harita.project(n.c);
+    // Etiket ankrajı, kamera açısı ve arazinin yerel yüksekliğiyle birlikte hareket eder.
+    const p = maplibregl.LngLat.convert(n.c);
+    return harita.transform.locationToScreenPoint(p, {
+      getElevationForLngLatZoom: () => !duzZemin && n.kot != null ? n.kot : (harita.queryTerrainElevation(p) || 0) + n.yukseklik,
+    });
+  }
   function konumla(n) {
-    const p = harita.project(n.c);
+    const p = izdusus(n);
     n.el.style.transform = `translate(${p.x}px, ${p.y}px) ${n.kay}`;
   }
 
@@ -256,7 +308,7 @@
   }
 
   function goster(n, acik) {
-    if (n.acik === acik) return;
+    if (n.acik === acik) { if (acik) konumla(n); return; }
     n.acik = acik;
     n.el.classList.toggle('gizli', !acik);
     if (acik) konumla(n);
@@ -278,35 +330,62 @@
   uniform highp mat4 u_m;
   uniform highp sampler2D u_taban;
   uniform float u_duz;
-  out vec3 v_n; out vec3 v_c; out vec2 v_d; out vec3 v_p;
+  out float v_h; out vec3 v_n; out vec3 v_c; out vec2 v_d; out vec3 v_p;
   flat out float v_l; flat out int v_b;
   void main() {
     vec3 p = a_p * 0.1;
     // arazi yokken (yükselti paftaları inmedi) bina kendi tabanına iner: düz zeminde havada durmaz
-    if (u_duz > 0.5) { int b = int(a_b); p.z -= texelFetch(u_taban, ivec2(b % 256, b / 256), 0).r; }
+    int b = int(a_b);
+    v_h = p.z - texelFetch(u_taban, ivec2(b % 256, b / 256), 0).r;
+    if (u_duz > 0.5) p.z = v_h;
     gl_Position = u_m * vec4(p, 1.0);
     v_n = a_n; v_c = a_c; v_d = a_d * 0.1; v_p = p; v_l = a_l; v_b = int(a_b);
   }`;
   const PARCA_FS = `#version 300 es
   precision highp float;
-  in vec3 v_n; in vec3 v_c; in vec2 v_d; in vec3 v_p;
+  in float v_h; in vec3 v_n; in vec3 v_c; in vec2 v_d; in vec3 v_p;
   flat in float v_l; flat in int v_b;
   uniform sampler2D u_ton;
   uniform vec3 u_gunes;
   uniform vec3 u_gunRenk;
   uniform float u_gece;
   uniform float u_saydam;
+  uniform highp sampler2DShadow u_derinlik;
+  uniform mat4 u_isikM;
+  uniform float u_adim;
+  float gunesPayi(vec3 n) {
+    if (u_adim<=0.) return 1.;
+    vec3 q=(u_isikM*vec4(v_p+n*u_adim*1.25,1.)).xyz*.5+.5;
+    float kenar=max(abs(q.x-.5),abs(q.y-.5));
+    if (kenar>.499) return 1.;
+    q.z-=u_adim*.00012;
+    vec2 r=.55/vec2(textureSize(u_derinlik,0));
+    float oran=.25*(texture(u_derinlik,q+vec3(r,0.))+texture(u_derinlik,q-vec3(r,0.))
+      +texture(u_derinlik,q+vec3(r.x,-r.y,0.))+texture(u_derinlik,q+vec3(-r.x,r.y,0.)));
+    return mix(.08+.92*oran,1.,smoothstep(.39,.49,kenar));
+  }
   out vec4 renk;
   float karistir(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
   void main() {
     vec3 n = normalize(v_n);
-    if (!gl_FrontFacing) n = -n;
-    float gun = max(dot(n, u_gunes), 0.0);
+    if (!gl_FrontFacing && n.z < -.5) n = -n;
+    float gun = max(dot(n, u_gunes), 0.0)*gunesPayi(n);
     float gok = 0.5 + 0.5 * n.z;
-    vec3 isik = mix(vec3(0.57, 0.59, 0.63) * (0.62 + 0.38 * gok) + u_gunRenk * gun * 0.95,
+    vec3 isik = mix(vec3(0.65, 0.71, 0.80) * (0.62 + 0.38 * gok) + u_gunRenk * gun * 0.76,
                     vec3(0.10, 0.13, 0.22) * (0.55 + 0.45 * gok) + vec3(0.10, 0.13, 0.24) * gun, u_gece);
     vec3 c = v_c;
     vec3 yanan = vec3(0.0);
+    // Uzaktan örnekleme hatası oluşturmayan malzeme ek yerleri.
+    vec2 tuv = v_p.xy * .33;
+    vec2 fw = max(fwidth(tuv),vec2(.001));
+    vec2 derz = abs(fract(tuv+.5)-.5)/fw;
+    float panel = (1.-smoothstep(.0,.85,min(derz.x,derz.y)))*(1.-smoothstep(.12,.55,max(fw.x,fw.y)));
+    float detay = 1.-smoothstep(.14,.8,length(fwidth(v_p)));
+    if (v_l < .5 && n.z>.87 && v_h>3.) {
+      float levha = karistir(floor(tuv))-.5;
+      c = mix(c,vec3(.54,.61,.66),.39);
+      c *= 1.+levha*.05*detay-panel*.045;
+    }
     if (v_l > 1.5) {
       // üretilmiş cephe: kat ve aks ızgarası; uzaktan titrememesi için ortalama tona geçer
       vec2 boy = vec2(3.3, 3.05);
@@ -315,29 +394,42 @@
       float uzak = clamp(max(fwidth(g.x), fwidth(g.y)) * 2.2 - 0.4, 0.0, 1.0);
       float pencere = step(0.24, f.x) * step(f.x, 0.76) * step(0.28, f.y) * step(f.y, 0.74);
       pencere = mix(pencere, 0.24, uzak);
-      c = mix(c, vec3(0.20, 0.25, 0.31), pencere);
+      float cam = smoothstep(.0,.035,abs(f.x-.5));
+      vec3 yansima = mix(vec3(.17,.30,.39),vec3(.51,.68,.78),f.y);
+      c = mix(c, mix(vec3(.57,.57,.54), yansima, mix(1.,cam,detay)), pencere);
+      c *= 1.-.18*detay*step(.71,f.y)*step(f.y,.78);
       float acik = step(0.56, karistir(hucre + float(v_b) * 0.37));
       yanan = vec3(1.0, 0.76, 0.42) * pencere * mix(acik, 0.44, uzak) * u_gece * 1.15;
     } else if (v_l > 0.5) {
+      float yukari = fract(v_h/3.3);
+      float bulut = sin(v_p.x*.16+v_p.y*.27+v_p.z*.07)*.06;
+      vec2 cephe = vec2(dot(v_p.xy,vec2(-n.y,n.x)), v_h);
+      float aks = fract(cephe.x/1.55);
+      float perde = karistir(floor(cephe/vec2(3.1,3.3)) + float(v_b));
+      float profil = (1.-smoothstep(.012,.055,abs(aks-.5)))*detay;
+      vec3 cam = mix(vec3(.16,.29,.36),vec3(.45,.63,.76),yukari+bulut);
+      cam += .12*(perde-.45) + .045*sin(cephe.x*.16+v_h*.52);
+      c = mix(mix(c,cam,.81),vec3(.68,.71,.70),profil*.73);
+      c *= .88+.14*smoothstep(.0,1.,yukari);
       float acik = step(0.42, karistir(floor(vec2(v_p.x + v_p.y, v_p.z) / 3.2) + float(v_b)));
       yanan = vec3(1.0, 0.78, 0.46) * mix(0.1, 0.95, acik) * u_gece;
     }
     vec4 t = texelFetch(u_ton, ivec2(v_b % 256, v_b / 256), 0);
     if (t.a > 0.0 && t.a < 0.01) discard;   // kampüs dışı bina (ton dokusunda alfa 1/255)
-    vec3 son = c * isik + yanan;
+    float temas = mix(.57,1.,smoothstep(0.,4.2,v_h));
+    if (v_l<.5 && abs(n.z)<.2) {
+      float kat = fract(v_h/3.3);
+      c *= 1.-.10*detay*smoothstep(.86,.99,kat);
+    }
+    vec3 son = c * isik * temas + yanan;
     son = mix(son, t.rgb * (0.55 + 0.45 * gok + gun * 0.35), t.a);
     renk = vec4(son, 1.0) * u_saydam;
   }`;
 
   // --- Ağaçlar: taç yüksekliği haritasından (scripts/ikiz_agac.py) gerçek konum ve boy; tek ağaç modeli, örnekli çizim.
   // Taç yumuşak gölgelenen bir elipsoid (bir kez bölünmüş, hafifçe sarsılmış ikosahedron), gövde beşgen prizma, yerde
-  // yumuşak gölge. Boyut, dönüş ve ton ağaç başına değişir. Güneş, uydu görüntüsündeki gölgelerle aynı yönden
-  // (güneydoğu) gelir; binalar da aynı ışıkla aydınlanır.
-  // Uygulamanın içindeyken güneş oyun saatiyle hareket eder (gunesAyarla): yön, ışığın rengi ve gölgelerin gücü.
-  // Uydu fotoğrafındaki gölgeler sabittir; 3B gölgeler bu yüzden hafiftir ve öğleden uzaklaştıkça fotoğraftan ayrılır.
-  const GUNES = (() => { const v = [0.45, -0.55, 0.7], l = Math.hypot(...v); return v.map((x) => x / l); })();
-  // Gölgeler bilerek çok hafif: güneş binaları aydınlatır, yere belirgin gölge düşmez (fotoğraftaki gölgelerle çakışmasın)
-  const GOLGE_GUC = 0.3;
+  // Boy, dönüş ve ton ağaç başına değişir. Gölge güneşle hareket eder.
+  const GOLGE_GUC = 0.84;
   const gunes = { v: GUNES, renk: [1, 0.95, 0.86], golge: GOLGE_GUC, yukseklik: 45 };
   // Hız: ~30 bin ağacın hepsini her karede 270 köşeyle çizmek tümleşik GPU'da kare başına ~150 ms tutuyordu. Ağaçlar
   // 100 m'lik hücrelere ayrılır; görüş alanı dışındaki hücreler atlanır, uzaktakiler 20 üçgenlik taçla ve yalnızca
@@ -351,7 +443,7 @@
   layout(location=3) in vec4 a_o;
   uniform highp mat4 u_m;
   uniform highp vec3 u_gunes;
-  uniform float u_uydu;
+
   uniform float u_duz;
   uniform vec3 u_sag, u_ust;
   out vec3 v_n; out vec3 v_y; out vec3 v_c;
@@ -364,14 +456,17 @@
     float s = rs(dot(o.xy, vec2(12.9898, 78.233)));
     float a = s * 6.2831853;
     mat2 d = mat2(cos(a), sin(a), -sin(a), cos(a));
-    // taç fotoğraftaki lekeden biraz geniş: leke 3B tacın altında kalsın
+    float ibre = step(.73,rs(s*5.3))*step(5.0,h);
     float tr = clamp(h * 0.37, 1.4, 6.0) * (0.88 + 0.28 * rs(s * 91.7));
-    float tb = h * mix(0.26, 0.38, rs(s * 13.1));
+    tr *= mix(1.,.76,ibre)*mix(.63,1.,smoothstep(1.5,3.8,h));
+    float tb = h * mix(mix(0.23, 0.36, rs(s * 13.1)),.13,ibre);
+    tb *= smoothstep(1.2,3.6,h);
     vec3 p, n;
     v_y = a_p;
     v_t = a_t;
-    vec3 c = mix(vec3(0.22, 0.34, 0.13), vec3(0.37, 0.46, 0.20), rs(s * 7.3));
+    vec3 c = mix(vec3(.19,.36,.23), vec3(.435,.53,.28), rs(s * 7.3));
     c = mix(c, vec3(0.36, 0.40, 0.30), step(0.82, rs(s * 3.1)) * 0.7);
+    c = mix(c,vec3(.135,.305,.24),ibre*.72);
     float ez = (h - tb) * 0.5;
     if (a_t > 2.5) {
       // nokta: tacın kameradan görünen elipsini kaplayan kare; küre gibi boyanması AGAC_FS'de
@@ -382,7 +477,10 @@
     } else if (a_t > 1.5) {
       // yer gölgesi: güneşin tersine, boyla uzar
       vec2 yon = -u_gunes.xy / u_gunes.z;
-      p = vec3(yon * (tb + h) * 0.45 + a_p.xy * tr * 1.1, 0.25);
+      yon *= min(1., 3./max(.01,length(yon)));
+      vec2 axe = yon/max(.01,length(yon));
+      vec2 etki = axe*dot(axe,a_p.xy)*ez*length(yon)*.77;
+      p = vec3(yon*(tb+ez)*.82 + a_p.xy*tr*1.24 + etki, .25);
       n = vec3(0.0, 0.0, 1.0);
       v_c = vec3(0.0);
     } else if (a_t < 0.5) {
@@ -392,16 +490,16 @@
       v_c = vec3(0.30, 0.24, 0.18);
     } else {
       vec3 e = vec3(tr, tr, ez);
-      p = vec3(d * a_p.xy * e.xy, tb + (a_p.z + 1.0) * e.z);
+      p = vec3(d * a_p.xy * e.xy * mix(1.,.88-.61*a_p.z,ibre), tb + (a_p.z + 1.0) * e.z);
       n = normalize(vec3(d * a_n.xy / e.xy, a_n.z / e.z));
       // köşe başına ton: yaprak kümeleri uzaktan da seçilsin; tacın altı kendi gölgesinde
       float k = rs(dot(a_p, vec3(3.1, 5.7, 7.3)) + s * 11.0);
+      p.xy *= .9+.22*k;
       v_c = c * mix(0.78, 1.1, k) * mix(0.7, 1.04, clamp(a_p.z * 0.5 + 0.55, 0.0, 1.0));
     }
     v_n = n;
     gl_Position = u_m * vec4(o + p, 1.0);
-    // eksi boy: uydu fotoğrafından gelen ağaç. Gölgesi fotoğrafta var; düşük kalitede hiç çizilmez (kırpılır)
-    if (a_o.w < 0.0 && ((a_t > 1.5 && a_t < 2.5) || u_uydu < 0.5)) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+
     if (a_t > 0.5 && a_t < 1.5) v_y += vec3(s * 17.0);   // yaprak dokusu ağaçtan ağaca kaysın
   }`;
   const AGAC_FS = `#version 300 es
@@ -430,23 +528,25 @@
       n = normalize(u_sag * v_y.x + u_ust * v_y.y - u_ileri * sqrt(1.0 - d));
       c *= mix(0.7, 1.04, clamp(v_y.y * 0.5 + 0.55, 0.0, 1.0));
     } else if (v_t > 1.5) {
-      float a = (1.0 - smoothstep(0.35, 1.0, length(v_y.xy))) * mix(0.42, 0.25, u_gece) * u_golge;
-      renk = vec4(0.0, 0.0, 0.0, a);
+      float a = (1.0 - smoothstep(0.43, 1.0, length(v_y.xy))) * mix(0.39, 0.16, u_gece) * u_golge;
+      renk = vec4(mix(vec3(.135,.195,.195),vec3(.025,.033,.06),u_gece)*a,a);
       return;
     } else {
       n = normalize(v_n);
     }
-    if (v_t > 0.5 && v_t < 1.5 && u_ayrinti > 0.5) {
+    if (v_t > 0.5 && v_t < 1.5) {
       // yakın taç: yaprak kümeleri, normal biraz bozulur, oyuklar koyulaşır
       float g1 = gurultu(v_y * 3.4), g2 = gurultu(v_y * 7.3 + 5.0);
       n = normalize(n + vec3(g1 - 0.5, g2 - 0.5, (g1 + g2) * 0.5 - 0.5) * 0.9);
-      c *= mix(0.68, 1.12, g1 * 0.65 + g2 * 0.35);
+      float yaprak = u_ayrinti > .5 ? gurultu(v_y*16. + g1*2.) : .5;
+      c *= mix(.67,1.28,g1*.40+g2*.35+yaprak*.25);
+      c += vec3(.045,.05,.016)*smoothstep(.48,.82,yaprak);
     }
     float gun = max(dot(n, u_gunes), 0.0);
     float gok = 0.5 + 0.5 * n.z;
     vec3 isik = mix(vec3(0.58, 0.62, 0.64) * (0.6 + 0.4 * gok) + u_gunRenk * gun * 0.78,
                     vec3(0.10, 0.13, 0.22) * (0.55 + 0.45 * gok) + vec3(0.10, 0.13, 0.24) * gun, u_gece);
-    renk = vec4(c * isik * 1.3, 1.0);
+    renk = vec4(c * isik * 1.18, 1.0);
   }`;
 
   // İndeksli model; indeks sırası: [yakın taç (80 üçgen) + gövde] [uzak taç (20 üçgen)] [yer gölgesi] [nokta]. Köşeler ortak:
@@ -619,10 +719,10 @@
 
   // Kalite: kare süresi uzun kalırsa çözünürlük ve ağaç ayrıntısı kademeli düşer (bkz. kaliteyiIzle)
   const KALITE = [
-    { dpr: 1.5, yakin: 3.2, piksel: 3.5, golge: 1.1 },
-    { dpr: 1.25, yakin: 4.5, piksel: 4.5, golge: 1.6 },
-    { dpr: 1, yakin: 6.5, piksel: 6, golge: 2.4 },
-    { dpr: 1, yakin: 10, piksel: 8, golge: 99 },
+    { dpr: 1.5, yakin: 3.2, piksel: 0.85, golge: 1.1 },
+    { dpr: 1.25, yakin: 4.5, piksel: 1.2, golge: 1.6 },
+    { dpr: 1, yakin: 6.5, piksel: 1.7, golge: 2.4 },
+    { dpr: 1, yakin: 10, piksel: 2.2, golge: 99 },
   ];
   let kalite = 0;
   const kaliteDpr = () => ekranDpr(KALITE[kalite].dpr);
@@ -755,9 +855,33 @@
         for (const a of adlar) u[a] = gl.getUniformLocation(p, a);
         return [p, u];
       };
-      [this.program, this.u] = program(KOSE_VS, PARCA_FS, ['u_m', 'u_ton', 'u_taban', 'u_duz', 'u_gunes', 'u_gunRenk', 'u_gece', 'u_saydam']);
+      [this.program, this.u] = program(KOSE_VS, PARCA_FS, ['u_m', 'u_ton', 'u_taban', 'u_duz', 'u_gunes', 'u_gunRenk', 'u_gece', 'u_saydam','u_isikM','u_derinlik','u_adim']);
+      [this.isikProgram,this.isikU] = program(KOSE_VS, `#version 300 es
+        precision highp float;
+        flat in int v_b;
+        uniform sampler2D u_ton;
+        void main() {
+          float a=texelFetch(u_ton,ivec2(v_b%256,v_b/256),0).a;
+          if (a>0. && a<.01) discard;
+        }`, ['u_m','u_duz','u_taban','u_ton']);
+      const eski=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+      this.boy=Math.min(innerWidth<720 ? 1024 : 2048,gl.getParameter(gl.MAX_TEXTURE_SIZE));
+      this.derinlik=gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D,this.derinlik);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.DEPTH_COMPONENT24,this.boy,this.boy);
+      for (const [key,val] of [[gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE],
+           [gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR],
+           [gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]]) {
+        gl.texParameteri(gl.TEXTURE_2D,key,val);
+      }
+      this.isikHedef=gl.createFramebuffer();
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.isikHedef);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,this.derinlik,0);
+      gl.drawBuffers([gl.NONE]);
+      this.isikHazir=gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,eski);
       if (window.IKIZ_AGAC) this.agacKur(program);
-      const n = V.binalar.features.length + 1;
+      const n = window.IKIZ_MODEL.obje || V.binalar.features.length + 1;
       this.tonY = Math.ceil(n / 256);
       this.tonVeri = new Uint8Array(256 * this.tonY * 4);
       this.ton = gl.createTexture();
@@ -775,7 +899,7 @@
     agacKur(program) {
       const gl = this.gl;
       const A = window.IKIZ_AGAC;
-      [this.agacProgram, this.agacU] = program(AGAC_VS, AGAC_FS, ['u_m', 'u_gunes', 'u_gunRenk', 'u_golge', 'u_gece', 'u_ayrinti', 'u_uydu', 'u_duz', 'u_sag', 'u_ust', 'u_ileri']);
+      [this.agacProgram, this.agacU] = program(AGAC_VS, AGAC_FS, ['u_m', 'u_gunes', 'u_gunRenk', 'u_golge', 'u_gece', 'u_ayrinti', 'u_duz', 'u_sag', 'u_ust', 'u_ileri']);
       this.geo = agacModeli();
       const bayt = Uint8Array.from(atob(A.veri), (c) => c.charCodeAt(0));
       A.veri = null;
@@ -882,7 +1006,7 @@
         for (const id in karbon) boya(id, rampaRengi((karbon[id] - en) / (eb - en || 1)), 230);
       } else {
         // Varsayılan görünüm: kararlar katman açmadan da görünsün. Aşınmış cephe hafif kiremit, süren iş turuncu.
-        for (const id in cephe) if (cephe[id] === 2) boya(id, ASINMIS_TON, 105);
+        for (const id in cephe) if (cephe[id] === 2) boya(id, ASINMIS_TON, 42);
         for (const id in binaIsaret) if (binaIsaret[id].suruyor) boya(id, IS_TON, 150);
       }
       if (seciliOid) boya(seciliOid, '#5fdccb', 170);
@@ -892,6 +1016,45 @@
       gl.bindTexture(gl.TEXTURE_2D, this.ton);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, this.tonY, gl.RGBA, gl.UNSIGNED_BYTE, v);
       harita.triggerRepaint();
+    },
+    // Güneş yönünden ortografik derinlik. Kameranın küçük hareketleri ve
+    // dönüşleri önbelleği bozmaz. Geniş kampüs görünümünde zemin gölgesi yeterli.
+    isikCiz(gl) {
+      const z=harita.getZoom();
+      if (!this.isikHazir || z<16 || kalite>=3 || gece || !gunes.golge) return 0;
+      const span=z>=18.3 ? 320 : z>=17.2 ? 640 : 1280;
+      const c=harita.getCenter(), [lon,lat]=V.merkez, grid=span/8;
+      const x=Math.round((c.lng-lon)*111320*Math.cos(lat*Math.PI/180)/grid)*grid;
+      const y=Math.round((c.lat-lat)*110540/grid)*grid;
+      const key=[x,y,span,duzZemin,cevreAcik,...gunes.v].join();
+      if (this.isikKey!==key) {
+        const h=duzZemin ? 0 : (harita.queryTerrainElevation(c) ?? window.IKIZ_MODEL.taban)-window.IKIZ_MODEL.taban;
+        const [a,b,d]=gunes.v, r=Math.hypot(a,b);
+        const u=r>1e-6 ? -b/r : 1, v=r>1e-6 ? a/r : 0, k=2/span;
+        const m=new Float32Array([u*k,-v*d*k,-a/3000,0, v*k,u*d*k,-b/3000,0, 0,r*k,-d/3000,0,
+          -(u*x+v*y)*k,(v*d*x-u*d*y-r*h)*k,(a*x+b*y+d*h)/3000,1]);
+        const eski=gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), alan=gl.getParameter(gl.VIEWPORT);
+        const kes=gl.isEnabled(gl.SCISSOR_TEST), aralik=gl.getParameter(gl.DEPTH_RANGE);
+        gl.depthRange(0,1);
+        if (kes) gl.disable(gl.SCISSOR_TEST);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,this.isikHedef);
+        gl.viewport(0,0,this.boy,this.boy);
+        gl.clearBufferfv(gl.DEPTH,0,[1]);
+        gl.useProgram(this.isikProgram);
+        gl.uniformMatrix4fv(this.isikU.u_m,false,m);
+        gl.uniform1i(this.isikU.u_taban,1);
+        gl.uniform1i(this.isikU.u_ton,0);
+        gl.uniform1f(this.isikU.u_duz,duzZemin ? 1 : 0);
+        gl.drawElements(gl.TRIANGLES,this.opak,gl.UNSIGNED_INT,0);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,eski);
+        gl.viewport(...alan);
+        gl.depthRange(...aralik);
+        if (kes) gl.enable(gl.SCISSOR_TEST);
+        gl.useProgram(this.program);
+        gl.uniformMatrix4fv(this.u.u_isikM,false,m);
+        this.isikKey=key;
+      }
+      return span/this.boy;
     },
     render(gl, args) {
       if (!this.hazir || !this.gorunur) return;
@@ -921,6 +1084,12 @@
       gl.depthMask(true);
       gl.disable(gl.CULL_FACE);
       gl.disable(gl.BLEND);
+      const adim=this.isikCiz(gl);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D,this.derinlik);
+      gl.uniform1i(this.u.u_derinlik,2);
+      gl.uniform1f(this.u.u_adim,adim);
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform1f(this.u.u_saydam, 1);
       const binalar = binaAraliklari(m, this.binaHucre, gl.drawingBufferWidth, gl.drawingBufferHeight, harita.getPixelRatio());
       for (const [bas, adet] of binalar) gl.drawElements(gl.TRIANGLES, adet, gl.UNSIGNED_INT, bas * 4);
@@ -933,7 +1102,7 @@
         gl.uniform3f(this.agacU.u_gunRenk, ...gunes.renk);
         gl.uniform1f(this.agacU.u_golge, gunes.golge);
         gl.uniform1f(this.agacU.u_gece, gece ? 1 : 0);
-        gl.uniform1f(this.agacU.u_uydu, kalite ? 0 : 1);
+
         gl.uniform1f(this.agacU.u_duz, duzZemin ? 1 : 0);
         const eksen = kameraEksenleri(m);
         for (const ad of ['sag', 'ust', 'ileri']) gl.uniform3f(this.agacU['u_' + ad], ...eksen[ad]);
@@ -980,21 +1149,14 @@
   let agacAcik = true;
 
   function gorunumuUygula() {
+    pusAyarla();
     const m = harita;
     model.gorunum();
-    // gündüz çevrenin uydu görüntüsü de iner (tülün altında görünür); gece çevre koyu örtülüdür
-    const uyduKaynak = cevreAcik || !gece ? 'uydu-cevre' : 'uydu';
-    if (m.getLayer('uydu').source !== uyduKaynak) {
-      m.removeLayer('uydu');
-      m.addLayer({ id: 'uydu', type: 'raster', source: uyduKaynak, paint: { 'raster-fade-duration': 0, 'raster-contrast': 0.08 } }, 'tac-alti');
-    }
-    m.setPaintProperty('uydu', 'raster-brightness-max', gece ? 0.26 : 1);
-    m.setPaintProperty('uydu', 'raster-brightness-min', gece ? 0 : 0.04);
-    m.setPaintProperty('uydu', 'raster-saturation', gece ? -0.45 : cepheAcik || karbonAcik ? -0.7 : UYDU_DOYGUNLUK);
-    m.setPaintProperty('tac-alti', 'fill-color', gece ? '#05080c' : cepheAcik || karbonAcik ? '#3a3d3c' : TAC_ALTI);
-    m.setLayoutProperty('tac-alti', 'visibility', agacAcik ? 'visible' : 'none');
-    m.setPaintProperty('golge', 'fill-opacity', gece ? 0 : 0.34 * gunes.golge);
-    m.setPaintProperty('golge', 'fill-translate', golgeKaymasi(gunes.v));
+    m.setPaintProperty('zemin-ton','background-color',gece ? '#07162f' : '#d4d6d6');
+    m.setPaintProperty('zemin-ton','background-opacity',gece ? .84 : cepheAcik || karbonAcik ? .55 : 0);
+    m.setFilter('temas', icFiltre());
+    m.setPaintProperty('golge', 'fill-opacity', gece ? 0 : .54 * gunes.golge);
+    golgeGuncelle();
     m.setPaintProperty('sinir', 'line-opacity', gece ? 0.3 : 0.6);
     // yalnızca kampüs: dışarısı tamamen örtülür (eskiden yarı saydam karartmaydı, sunumda bulanık duruyordu)
     m.setPaintProperty('dis', 'fill-color', gece ? SAHNE.geceZemin : SAHNE.zemin);
@@ -1014,7 +1176,7 @@
         : { 'sky-color': SAHNE.gok, 'horizon-color': SAHNE.ufuk, 'fog-color': SAHNE.sis, 'fog-ground-blend': 0.55, 'horizon-fog-blend': 0.7, 'sky-horizon-blend': 0.8, 'atmosphere-blend': 0 });
     miniyiBoya();
     // Arazi açıkken zemin katmanları paftalık dokulara bir kez çizilip saklanır; boya değişikliği (gece karartması,
-    // cephe katmanında soluk uydu) bu dokuları geçersiz kılmıyordu. Saklananlar atılır, sonraki karede yeniden çizilir.
+    // katman değişiminde eski dokuları at ve sonraki karede yeniden çiz.
     if (m.terrain && m.terrain.sourceCache && m.terrain.sourceCache.freeRtt) m.terrain.sourceCache.freeRtt();
     m.triggerRepaint();
   }
@@ -1031,7 +1193,11 @@
     yazi.textContent = adCevir(y.ad);
     el.append(yazi);
     el.addEventListener('click', (e) => { e.stopPropagation(); yereGit(y); });
-    etiketler.push({ y, el, yazi, n: noktaEkle(el, y.c, 'translate(-50%, -100%)') });
+    const n = noktaEkle(el, y.c, 'translate(-50%, -100%)');
+    if (y.h) n.yukseklik = y.h;
+    n.kot = y.kot;
+    if (y.oid && y.t === 'kampus') n.yukseklik = V.binalar.features.find(f => f.properties.oid === y.oid)?.properties.h;
+    etiketler.push({ y, el, yazi, n });
   }
   let etiketAcik = true;
 
@@ -1039,10 +1205,10 @@
     const z = harita.getZoom();
     const dolu = [];
     for (const e of etiketler) {
-      const asgari = GENEL_AD.test(e.y.ad) ? 16.6 : e.y.t === 'kampus' ? 14 : e.y.t === 'yeme' ? 15.8 : e.y.t === 'giris' ? 16.2 : 16.4;
+      const asgari = e.y.haritaId === 297 ? 16.6 : GENEL_AD.test(e.y.ad) ? 16.6 : e.y.t === 'kampus' ? 14 : e.y.t === 'yeme' ? 15.8 : e.y.t === 'giris' ? 16.2 : 16.4;
       let ac = etiketAcik && (cevreAcik || e.y.t !== 'cevre') && z >= asgari && ekranda(e.y.c, 40);
       if (ac) {
-        const nokta = harita.project(e.y.c);
+        const nokta = izdusus(e.n);
         // büyük ekranda etiket yazısı büyür (ikiz.css): çakışma kutusu da büyür
         const o = innerWidth >= 2400 ? 1.6 : innerWidth >= 1600 ? 1.25 : 1;
         const g = Math.min(170, e.yazi.textContent.length * 6.9 + 16) * o / 2 + 3;
@@ -1057,11 +1223,13 @@
   }
 
   // --- Yol noktaları ve süren bina işleri: durum Flutter'dan gelir, dokununca kart orada açılır
-  let yolAcik = true;
+  let yolAcik = $('kYol').checked;
+  let yolSecildi = false;
 
   function isaretKur(c, ad, mesaj) {
     const el = document.createElement('button');
     el.className = 'isaret';
+    if (mesaj.tur === 'yol') el.textContent = '↔';
     el.setAttribute('aria-label', adCevir(ad));
     el.dataset.ad = ad;
     el.addEventListener('click', (e) => { e.stopPropagation(); aramaKapat(); flutter(mesaj); });
@@ -1122,7 +1290,7 @@
     const z = harita.getZoom();
     for (const id in yolIsaret) {
       const i = yolIsaret[id];
-      goster(i.n, yolAcik && z >= (i.sorun ? 14.5 : 16.2) && ekranda(i.n.c));
+      goster(i.n, (yolAcik || (!yolSecildi && i.sorun)) && z >= (i.sorun ? 14.5 : 16.2) && ekranda(i.n.c));
     }
     for (const id in binaIsaret) {
       const i = binaIsaret[id];
@@ -1166,6 +1334,8 @@
       const giris = ozelAd && V.yerler.find((v) => v.t === 'giris' && v.ad === ozelAd);
       $('kartTur').textContent = giris ? `${adCevir(giris.bina)} · ${dl('giriş', 'entrance')}`
         : `${tipAdi(o.tip) || dl('Üniversite binası', 'University building')}, ${dl('Bölge', 'Zone')} ${o.b}`;
+      const birim = V.yerler.find(y => y.oid === o.oid && y.birim)?.birim;
+      if (birim) bilgi(dl('Birim', 'Unit'), adCevir(birim));
       bilgi(dl('Kat', 'Floors'), String(o.kat));
       bilgi(dl('Kapalı alan', 'Floor area'), `${Math.round(o.alan).toLocaleString(yerelAyar())} m²`);
       const c = cephe[o.oid];
@@ -1193,7 +1363,14 @@
     sec(f, y.ad);
     // telefonda kart ve durum paneli ekranın altını kaplar: bina kartın üstünde kalsın
     const alt = innerWidth < 720 ? innerHeight - $('kart').getBoundingClientRect().top : 0;
-    harita.flyTo({ center: y.c, zoom: Math.max(harita.getZoom(), y.t === 'giris' ? 18 : 16.8), pitch: 60, duration: azHareket ? 0 : 1400, essential: false, padding: { bottom: alt } });
+    // Pembe Yol'dan giriş cephesine bak. Ohannes güneyden A Blok'un arkasında kalır.
+    const bakis = y.ad === 'Ohannes Burger' ? { bearing: 198, zoom: 19.1, pitch: 48 }
+      : y.ad === 'Botanik Kafe' ? { bearing: 18, zoom: 18.5, pitch: 48 }
+      : y.oid === 'b375738738' ? { bearing: 18, zoom: 17.5, pitch: 45 }
+      : y.haritaId ? { bearing: 18, zoom: y.haritaId === 92 ? 16.8 : 17.55, pitch: 35 }
+      : y.oid === 'b375603110' ? { bearing: 198, zoom: 17.8, pitch: 47 }
+      : { zoom: Math.max(harita.getZoom(), y.t === 'giris' ? 18 : 16.8), pitch: 60 };
+    harita.flyTo({ center: y.c, ...bakis, duration: azHareket ? 0 : 1400, essential: false, padding: { bottom: alt } });
   }
 
   harita.on('click', (e) => {
@@ -1211,7 +1388,10 @@
   // --- Arama (Türkçe harfleri gözetmeden: "dis hekimligi" da bulur)
   const sade = (s) => s.toLocaleLowerCase('tr').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ı/g, 'i');
   // Türkçe ve İngilizce adla aranabilir
-  const aranacak = V.yerler.map((y) => ({ y, s: sade(y.ad) + ' ' + sade((window.IKIZ_ADLAR && window.IKIZ_ADLAR[y.ad]) || '') }));
+  const aranacak = V.yerler.map(y => ({
+    y, s: [y.ad, window.IKIZ_ADLAR?.[y.ad], y.arama, y.birim, window.IKIZ_ADLAR?.[y.birim]]
+      .filter(Boolean).map(sade).join(' '),
+  }));
   const turAdi = (tur) => ({
     kampus: dl('Kampüs binası', 'Campus building'), yeme: dl('Kafe, restoran', 'Café, restaurant'), cevre: dl('Kampüs çevresi', 'Campus surroundings'),
   })[tur];
@@ -1236,7 +1416,7 @@
     }
     bulunan.forEach((y, i) => {
       const li = document.createElement('li');
-      li.textContent = adCevir(y.ad);
+      li.textContent = y.birim && !sade(y.ad).includes(q) && sade(adCevir(y.birim)).includes(q) ? adCevir(y.birim) : adCevir(y.ad);
       if (i === etkin) li.className = 'etkin';
       const k = document.createElement('small');
       k.textContent = y.t === 'giris' ? `${adCevir(y.bina)} · ${dl('giriş', 'entrance')}` : turAdi(y.t);
@@ -1321,8 +1501,8 @@
       return;
     }
     if (!gece) {
-      harita.setPaintProperty('golge', 'fill-opacity', 0.34 * gunes.golge);
-      harita.setPaintProperty('golge', 'fill-translate', golgeKaymasi(gunes.v));
+      harita.setPaintProperty('golge', 'fill-opacity', .54 * gunes.golge);
+      golgeGuncelle();
       harita.setLight({ anchor: 'map', position: [1.3, az, Math.min(80, Math.max(10, 90 - gunes.yukseklik))], color: '#fff6e6', intensity: 0.42 });
     }
     harita.triggerRepaint();
@@ -1353,9 +1533,10 @@
     const v = e.target.checked ? 'visible' : 'none';
     model.gorunur = e.target.checked;
     harita.triggerRepaint();
-    harita.setLayoutProperty('golge', 'visibility', v);
+    for (const id of ['golge','temas','binalar']) harita.setLayoutProperty(id, 'visibility', v);
+    etiketleriSeyrelt();
   };
-  $('kYol').onchange = (e) => { yolAcik = e.target.checked; isaretleriSeyrelt(); };
+  $('kYol').onchange = (e) => { yolSecildi = true; yolAcik = e.target.checked; isaretleriSeyrelt(); };
   $('kCevre').onchange = (e) => {
     cevreAcik = e.target.checked;
     if (!cevreAcik && seciliBina && !V.binalar.features[seciliBina - 1].properties.ic) sec(null);
@@ -1364,7 +1545,7 @@
   };
   $('kAgac').onchange = (e) => {
     agacAcik = e.target.checked;
-    harita.setLayoutProperty('tac-alti', 'visibility', agacAcik ? 'visible' : 'none');
+
     harita.triggerRepaint();
   };
 
@@ -1404,13 +1585,16 @@
     style: {
       version: 8,
       sources: {
-        uydu: UYDU,
+        yollar: {type:'geojson',data:V.yollar},
+        binalar: {type:'geojson',data:V.binalar},
         sinir: { type: 'geojson', data: V.sinir },
         gorus: { type: 'geojson', data: { type: 'FeatureCollection', features: [] } },
       },
       layers: [
-        { id: 'zemin', type: 'background', paint: { 'background-color': ZEMIN_RENK } },   // uydu inmezse
-        { id: 'uydu', type: 'raster', source: 'uydu', paint: { 'raster-fade-duration': 0, 'raster-saturation': -0.25 } },
+        { id: 'zemin', type: 'background', paint: { 'background-color': '#697d60' } },
+        { id: 'kampus', type: 'fill', source:'sinir', paint: {'fill-color':'#aabd8b'} },
+        { id: 'yol', type:'line', source:'yollar', paint:{'line-color':'#edefdc','line-width':.85} },
+        { id: 'yapi', type:'fill', source:'binalar', paint:{'fill-color':'#555e65'} },
         { id: 'sinir', type: 'line', source: 'sinir', paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.7 } },
         { id: 'gorus-d', type: 'fill', source: 'gorus', paint: { 'fill-color': '#5fdccb', 'fill-opacity': 0.25 } },
         { id: 'gorus-c', type: 'line', source: 'gorus', paint: { 'line-color': '#5fdccb', 'line-width': 1.6 } },
@@ -1419,8 +1603,9 @@
   });
 
   function miniyiBoya() {
-    if (mini.isStyleLoaded() && mini.getLayer('uydu')) {
-      mini.setPaintProperty('uydu', 'raster-brightness-max', gece ? 0.4 : 1);
+    if (mini.getLayer('kampus')) {
+      mini.setPaintProperty('kampus','fill-color', gece ? '#33415a' : '#aabd8b');
+      mini.setPaintProperty('yapi','fill-color', gece ? '#ffce80' : '#555e65');
       mini.setPaintProperty('zemin', 'background-color', gece ? '#0a1222' : ZEMIN_RENK);
     }
   }
@@ -1516,27 +1701,17 @@
   harita.on('moveend', () => { etiketleriSeyrelt(); gorusAlani(); });
   harita.on('idle', etiketleriSeyrelt);   // arazi paftası inince yükseklik, dolayısıyla konum değişebilir
 
-  // --- Ağ sorunları (zayıf konferans Wi-Fi'ı): uydu ya da yükselti paftaları inmezse sahne yine doğru görünür ve
-  // uyarı gerçeği söyler. Yükselti yoksa MapLibre zemini 0 m sayar; mutlak yükseklikteki modeller (M.taban ~873 m)
-  // havada kalırdı. Bu durumda arazi kapatılır, binalar ve ağaçlar kendi tabanlarıyla düz zemine iner (duzZemin).
-  // Uydu yoksa zemin düz renktir (ZEMIN_RENK). Ağ geri gelince (online olayı ya da 20 sn'de bir deneme) ikisi de döner.
-  let uyduHataSay = 0, uyduHata = false, demHataSay = 0, demYuklendi = false, modelHatasi = false;
-  let denemeZaman = null, araziAcmaSay = 0;
+  let demHataSay = 0, demYuklendi = false, modelHatasi = false;
 
   function uyariYaz() {
     let metin = '';
     if (modelHatasi) {
       metin = dl('3B bina modelleri bu cihazda açılamadı; harita ve yer adları kullanılabilir.',
         '3D building models could not be opened on this device; the map and place names still work.');
-    } else if (uyduHata && duzZemin) {
-      metin = dl('İnternet bağlantısı yok ya da zayıf: uydu görüntüsü ve arazi inmiyor. Kampüs düz zeminde gösteriliyor; bağlantı gelince kendiliğinden düzelir.',
-        'No or weak internet: satellite imagery and terrain are not loading. The campus is shown on flat ground and recovers when the connection returns.');
-    } else if (uyduHata) {
-      metin = dl('Uydu görüntüsü inmiyor; zemin düz renkle gösteriliyor. Bağlantı gelince kendiliğinden düzelir.',
-        'Satellite imagery is not loading; the ground is shown in a plain colour. It recovers when the connection returns.');
+
     } else if (duzZemin) {
-      metin = dl('Arazi yükseklik verisi inmiyor; kampüs düz zeminde gösteriliyor. Bağlantı gelince kendiliğinden düzelir.',
-        'Terrain data is not loading; the campus is shown on flat ground. It recovers when the connection returns.');
+      metin = dl('Yerel yükseklik verisi açılamadı. Kampüs düz zeminde gösteriliyor.',
+        'Local elevation data unavailable. Showing the campus on flat ground.');
     }
     uyariGoster(metin);
   }
@@ -1572,81 +1747,13 @@
     cerceveNoktalari = null;   // çerçeve yükseklikleri araziyle değişti
     harita.triggerRepaint();
     uyariYaz();
-    denemeyiKur();
+
   }
 
-  function araziyiAc() {
-    if (!duzZemin) return;
-    duzZemin = false;
-    demHataSay = 0;
-    demYuklendi = false;
-    araziGecisi(ARAZI);   // terrain null iken MapLibre kaynağı baştan yükler
-    araziyiBekle();
-    cerceveNoktalari = null;
-    gorunumuUygula();
-    uyariYaz();
-  }
-
-  // Hatalı uydu paftaları MapLibre'de kendiliğinden yeniden istenmez. Kaynak katmanıyla birlikte kaldırılıp yeniden
-  // eklenir. (setTiles arazi açıkken dokusu olmayan paftayı çizmeye kalkıp çizim döngüsünü durduruyordu: ekran boş.)
-  function uyduyuTazele() {
-    const m = harita;
-    const kaynak = (m.getLayer('uydu') && m.getLayer('uydu').source) || 'uydu-cevre';
-    if (m.getLayer('uydu')) m.removeLayer('uydu');
-    for (const [id, tanim] of [['uydu', UYDU_KAMPUS], ['uydu-cevre', UYDU]]) {
-      if (m.getSource(id)) m.removeSource(id);
-      m.addSource(id, tanim);
-    }
-    m.addLayer({ id: 'uydu', type: 'raster', source: kaynak, paint: { 'raster-fade-duration': 0, 'raster-contrast': 0.08 } }, 'tac-alti');
-    if (mini.getLayer('uydu')) {
-      const boya = { 'raster-fade-duration': 0, 'raster-saturation': -0.25 };
-      mini.removeLayer('uydu');
-      mini.removeSource('uydu');
-      mini.addSource('uydu', UYDU);
-      mini.addLayer({ id: 'uydu', type: 'raster', source: 'uydu', paint: boya }, 'sinir');
-    }
-    gorunumuUygula();   // parlaklık, doygunluk
-    if (dil !== 'tr') diliUygula(dil);   // künye yazıları
-  }
-
-  // ağ geldi mi: kampüsün z12 yükselti paftası sorulur (küçük, önbelleğe alınmaz)
-  const DENEME_PAFTA = (() => {
-    const z = 12, n = 2 ** z, r = V.merkez[1] * Math.PI / 180;
-    const x = Math.floor((V.merkez[0] + 180) / 360 * n);
-    const y = Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n);
-    return DEM.tiles[0].replace('{z}', z).replace('{x}', x).replace('{y}', y);
-  })();
-  async function agiDene() {
-    clearTimeout(denemeZaman);
-    denemeZaman = null;
-    if (!duzZemin && !uyduHata) return;
-    let ulasildi = false;
-    const iptal = new AbortController();
-    const sure = setTimeout(() => iptal.abort(), 8000);
-    try {
-      ulasildi = (await fetch(DENEME_PAFTA, { cache: 'no-store', signal: iptal.signal })).ok;
-    } catch (_) { /* hâlâ çevrimdışı */ }
-    clearTimeout(sure);
-    if (ulasildi) {
-      if (duzZemin && araziAcmaSay++ < 6) araziyiAc();     // sonsuz aç-kapa olmasın
-      if (uyduHata) { uyduHataSay = 0; uyduyuTazele(); }   // uyarı ilk pafta inince kalkar (sourcedata)
-    }
-    denemeyiKur();
-  }
-  function denemeyiKur() {
-    if ((duzZemin || uyduHata) && !denemeZaman) denemeZaman = setTimeout(agiDene, 20000);
-  }
-  addEventListener('online', () => { agiDene(); });
 
   harita.on('error', (e) => {
     const k = String(e.sourceId || '');
-    if (k.startsWith('uydu')) {
-      if (++uyduHataSay >= 3 && !uyduHata) {
-        uyduHata = true;
-        uyariYaz();
-        denemeyiKur();
-      }
-    } else if (k === 'dem') {
+    if (k === 'dem') {
       // hiç pafta inmediyse 3 hata yeter; daha önce inmişse (ağ sunum sırasında koptu) kalıcı kopuş beklenir
       if (++demHataSay >= (demYuklendi ? 8 : 3)) araziyiKapat();
     } else if (!k) {
@@ -1656,10 +1763,7 @@
   harita.on('sourcedata', (e) => {
     if (!e.tile || e.tile.state !== 'loaded') return;
     const k = String(e.sourceId);
-    if (k.startsWith('uydu')) {
-      uyduHataSay = 0;
-      if (uyduHata) { uyduHata = false; uyariYaz(); }
-    } else if (k === 'dem') {
+    if (k === 'dem') {
       demYuklendi = true;
       demHataSay = 0;
     }
@@ -1743,7 +1847,7 @@
     if (W - pad.left - pad.right < 80 || H - pad.top - pad.bottom < 80) return;
     let en = null;
     const dene = (b) => { const k = cerceveBul(nok, b, W, H, pad); if (!en || k.zoom > en.zoom) en = k; };
-    for (let b = -45; b <= 45; b += 5) dene(b);
+    for (let b = 135; b <= 225; b += 5) dene(b);
     const kaba = en.bearing;
     for (let b = kaba - 4; b <= kaba + 4; b += 1) if (b !== kaba) dene(b);
     if (!Number.isFinite(en.zoom) || !en.center.every(Number.isFinite)) return;
@@ -1808,12 +1912,11 @@
     ['#dilDug', 'aria-label', 'Switch to English', 'Türkçeye geç'],
   ];
   const KUNYE = {
-    uydu: ['Uydu: Esri, Maxar, Earthstar Geographics', 'Imagery: Esri, Maxar, Earthstar Geographics'],
-    'uydu-cevre': ['Uydu: Esri, Maxar, Earthstar Geographics', 'Imagery: Esri, Maxar, Earthstar Geographics'],
+
     dem: ['Yükselti: Mapzen/AWS Terrain Tiles', 'Elevation: Mapzen/AWS Terrain Tiles'],
     binalar: ['© OpenStreetMap katkıda bulunanlar', '© OpenStreetMap contributors'],
-    sinir: ['Ağaçlar: Meta & WRI taç yüksekliği (CC BY 4.0), bahçeler uydu görüntüsünden',
-      'Trees: Meta & WRI canopy height (CC BY 4.0), orchards from satellite imagery'],
+    sinir: ['Ağaçlar: Meta & WRI taç yüksekliği (CC BY 4.0), OSM ve Blender',
+      'Trees: Meta & WRI canopy height (CC BY 4.0), OSM and Blender'],
   };
 
   function diliUygula(yeni) {
@@ -1872,6 +1975,7 @@
   harita.on('terrain', araziAginiSeyrelt);
 
   harita.on('load', () => {
+    window.IkizZemin.doku(harita);
     harita.addLayer(model);
     araziAginiSeyrelt();
     // açılış: kampüsün tamamı, ekran boyutu ne olursa olsun
