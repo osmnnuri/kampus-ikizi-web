@@ -9,6 +9,7 @@ window.IkizZemin = (() => {
     grass: '#8aa777', garden: '#7e9d6f', wood: '#708f65', orchard: '#b6bb7d', farmland: '#c7b781',
     parking: '#68737b', plaza: '#d5c9b4', playground: '#cf946e', pitch: '#629e80', tennis: '#568b91',
     track:'#b96649', soccer: '#559561', basketball: '#b97350', volleyball: '#bd8a69', mow: '#63a06b',
+    sidewalk: '#d2d3cc', curb: '#929693', road: '#454e59',
     apron: '#cec7b9', pembe: '#c58a81',
   };
   const metre = w => ['interpolate', ['exponential', 2], ['zoom'], 12, ['*', 0.0668, w], 21, ['*', 34.18, w]];
@@ -23,7 +24,6 @@ window.IkizZemin = (() => {
     id, source:'peyzaj', type:'fill', filter:tip(turler),
     paint: { 'fill-color':['match',['get','tur'], ...turler.flatMap(k => [k,renk[k]]), '#bbc18b'] },
   });
-  const yol = ekstra => ['match',['get','s'],1,9.2+ekstra,2,6.6+ekstra,3.9+ekstra];
   const katmanlar = [
     boya('meydan',['plaza']),
     boya('bitki',['farmland','grass','wood','garden','orchard']),
@@ -36,12 +36,11 @@ window.IkizZemin = (() => {
     cizgi('giris','peyzaj',filtre('entry'),'#d6cbbb',3.6),
     cizgi('yaya','peyzaj',filtre('path'),'#d8c6a9',2.4),
     cizgi('bisiklet','peyzaj',filtre('bike'),'#7faaa7',2.2),
-    cizgi('kaldirim','yollar',null,'#d2d3cc',yol(3)),
-    cizgi('bordur','yollar',null,'#929693',yol(.64)),
-    cizgi('asfalt','yollar',null,'#454e59',yol(0)),
-    cizgi('kenar','yollar',['<=',['get','s'],2],'#e0e1d9',.12,16,{'line-offset':metre(['match',['get','s'],1,4.18,2.91]),'line-opacity':.73}),
-    cizgi('kenar-sol','yollar',['<=',['get','s'],2],'#e0e1d9',.12,16,{'line-offset':metre(['match',['get','s'],1,-4.18,-2.91]),'line-opacity':.73}),
-    cizgi('serit','yollar',['<=',['get','s'],2],'#f3edda',.16,16,{'line-dasharray':[17,23],'line-opacity':.86}),
+    boya('kaldirim',['sidewalk']),
+    boya('bordur',['curb']),
+    boya('asfalt',['road']),
+    cizgi('kenar','peyzaj',filtre('roadEdge'),'#e0e1d9',.12,15,{'line-opacity':.73}),
+    cizgi('serit','peyzaj',filtre('roadDash'),'#f3edda',.16,15,{'line-opacity':.86}),
     boya('pembe-yol',['pembe']),
     cizgi('pembe-derz','peyzaj',filtre('joint'),'#ecd0b4',.18,16),
     cizgi('pembe-serit','peyzaj',filtre('stripe'),'#f6d790',.32,15),
