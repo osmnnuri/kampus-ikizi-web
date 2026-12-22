@@ -23,7 +23,7 @@ window.IkizZemin = (() => {
     parking: '#68737b', plaza: '#d5c9b4', playground: '#cf946e', pitch: '#629e80', tennis: '#568b91',
     track:'#b96649', soccer: '#559561', basketball: '#b97350', volleyball: '#bd8a69', mow: '#63a06b',
     sidewalk: '#d2d3cc', curb: '#929693', road: '#454e59',
-    entry:'#d6cbbb', path:'#d8c6a9', bike:'#7faaa7',
+    avlu:'#b5b4b1', entry:'#d6cbbb', path:'#d8c6a9', bike:'#7faaa7',
     apron: '#cec7b9', pembe: '#c58a81',
   };
   const metre = w => ['interpolate', ['exponential', 2], ['zoom'], 12, ['*', 0.0668, w], 21, ['*', 34.18, w]];
@@ -47,7 +47,7 @@ window.IkizZemin = (() => {
     cizgi('saha','peyzaj',filtre('sportLine'),'#f9f8e8',.19,15),
     cizgi('park','peyzaj',filtre('parkLine'),'#e8e6db',.13,16),
     boya('bina-tasi',['apron']),
-    boya('giris',['entry']),
+    boya('giris',['entry','avlu']),
     boya('yaya',['path']),
     boya('bisiklet',['bike']),
     boya('kaldirim',['sidewalk']),
