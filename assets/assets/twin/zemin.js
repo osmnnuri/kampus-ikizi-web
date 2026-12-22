@@ -1,15 +1,29 @@
 // Tüm yüzeyler araziye MapLibre tarafından giydirilir. Ölçüler 38,33° enleminde metredir.
 window.IkizZemin = (() => {
-  const features = window.IKIZ_PEYZAJ.map(([tur, coordinates]) => ({
-    type: 'Feature', properties: { tur },
-    geometry: { type: Array.isArray(coordinates[0][0]) ? 'Polygon' : 'LineString', coordinates },
-  }));
-  const kaynak = { type: 'geojson', data: { type: 'FeatureCollection', features }, tolerance: 0.18, maxzoom: 19 };
+  // Yakın çizgileri tek geometride tut. Pafta dışındaki gruplar topluca elenir.
+  const features = [], gruplar = new Map();
+  for (const [tur, coordinates] of window.IKIZ_PEYZAJ) {
+    if (tur === 'roadDash' || tur === 'parkLine') {
+      const [x,y] = coordinates[0];
+      const key = tur + ':' + Math.floor(x*400) + ':' + Math.floor(y*400);
+      if (!gruplar.has(key)) {
+        const lines = [];
+        gruplar.set(key, lines);
+        features.push({type:'Feature', properties:{tur}, geometry:{type:'MultiLineString', coordinates:lines}});
+      }
+      gruplar.get(key).push(coordinates);
+    } else {
+      const type = Array.isArray(coordinates[0][0]) ? 'Polygon' : 'LineString';
+      features.push({type:'Feature', properties:{tur}, geometry:{type, coordinates}});
+    }
+  }
+  const kaynak = { type:'geojson', data:{type:'FeatureCollection', features}, tolerance:0.06, maxzoom:20, buffer:96 };
   const renk = {
     grass: '#8aa777', garden: '#7e9d6f', wood: '#708f65', orchard: '#b6bb7d', farmland: '#c7b781',
     parking: '#68737b', plaza: '#d5c9b4', playground: '#cf946e', pitch: '#629e80', tennis: '#568b91',
     track:'#b96649', soccer: '#559561', basketball: '#b97350', volleyball: '#bd8a69', mow: '#63a06b',
     sidewalk: '#d2d3cc', curb: '#929693', road: '#454e59',
+    entry:'#d6cbbb', path:'#d8c6a9', bike:'#7faaa7',
     apron: '#cec7b9', pembe: '#c58a81',
   };
   const metre = w => ['interpolate', ['exponential', 2], ['zoom'], 12, ['*', 0.0668, w], 21, ['*', 34.18, w]];
@@ -33,9 +47,9 @@ window.IkizZemin = (() => {
     cizgi('saha','peyzaj',filtre('sportLine'),'#f9f8e8',.19,15),
     cizgi('park','peyzaj',filtre('parkLine'),'#e8e6db',.13,16),
     boya('bina-tasi',['apron']),
-    cizgi('giris','peyzaj',filtre('entry'),'#d6cbbb',3.6),
-    cizgi('yaya','peyzaj',filtre('path'),'#d8c6a9',2.4),
-    cizgi('bisiklet','peyzaj',filtre('bike'),'#7faaa7',2.2),
+    boya('giris',['entry']),
+    boya('yaya',['path']),
+    boya('bisiklet',['bike']),
     boya('kaldirim',['sidewalk']),
     boya('bordur',['curb']),
     boya('asfalt',['road']),
@@ -95,5 +109,5 @@ window.IkizZemin = (() => {
       paint:{'fill-pattern':'tas','fill-opacity':['interpolate',['linear'],['zoom'],16,0,19,.76]}},'pembe-serit');
     m.addLayer({id:'doku',type:'fill',source:'sinir',paint:{'fill-pattern':'ot','fill-opacity':.86}},'sert');
   }
-  return { kaynak, katmanlar, kur, doku };
+  return { metre, kaynak, katmanlar, kur, doku };
 })();

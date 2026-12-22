@@ -211,7 +211,6 @@
           dem: DEM,
           izdusus: { type: 'geojson', data: golgeGeometrisi(GUNES), tolerance: 0, maxzoom: 18 },
           binalar: { type: 'geojson', data: V.binalar, attribution: '© OpenStreetMap katkıda bulunanlar' },
-          yollar: { type: 'geojson', data: V.yollar },
           bolgeler: { type: 'geojson', data: V.bolgeler },
           sinir: { type: 'geojson', data: V.sinir, attribution: window.IKIZ_AGAC ? 'Ağaçlar: Meta & WRI taç yüksekliği (CC BY 4.0), OSM ve Blender' : undefined },
           dis: { type: 'geojson', data: DIS },
@@ -224,12 +223,11 @@
           { id: 'zemin', type: 'background', paint: { 'background-color': ZEMIN_RENK } },
           ...window.IkizZemin.katmanlar,
           // gece yolları örtünün altında: kampüs dışında kalan parçaları görünmez (çevre açılınca örtü kalkar)
-          { id: 'gece-yol-isik', type: 'line', source: 'yollar', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': '#ffb15c', 'line-blur': 5, 'line-opacity': 0.55,
-              'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, ['match', ['get', 's'], 1, 5, 2, 3, 1.5], 19, ['match', ['get', 's'], 1, 60, 2, 34, 16]] } },
-          { id: 'gece-yol', type: 'line', source: 'yollar', layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': '#ffd9a0', 'line-opacity': 0.9,
-              'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, ['match', ['get', 's'], 1, 1.2, 2, 0.7, 0.3], 19, ['match', ['get', 's'], 1, 8, 2, 5, 2]] } },
+          { id: 'gece-yol-isik', type: 'fill', source: 'peyzaj', filter: ['==',['get','tur'],'road'],
+            layout: { visibility: 'none' }, paint: { 'fill-color': '#ffb15c', 'fill-opacity': 0.42 } },
+          { id: 'gece-yol', type: 'line', source: 'peyzaj', filter: ['==',['get','tur'],'roadEdge'],
+            layout: { visibility: 'none', 'line-join': 'round' },
+            paint: { 'line-color': '#ffd9a0', 'line-opacity': 0.8, 'line-width': window.IkizZemin.metre(.28) } },
           { id: 'dis', type: 'fill', source: 'dis', paint: { 'fill-color': SAHNE.zemin, 'fill-opacity': SAHNE.zeminTul, 'fill-antialias': false } },
           { id: 'sinir-isik', type: 'line', source: 'sinir', paint: { 'line-color': '#5fdccb', 'line-width': 9, 'line-blur': 7, 'line-opacity': 0.4 } },
           { id: 'temas', type: 'line', source: 'binalar', filter: icFiltre(), paint: {
@@ -294,8 +292,7 @@
       getElevationForLngLatZoom: () => !duzZemin && n.kot != null ? n.kot : (harita.queryTerrainElevation(p) || 0) + n.yukseklik,
     });
   }
-  function konumla(n) {
-    const p = izdusus(n);
+  function konumla(n, p = izdusus(n)) {
     n.el.style.transform = `translate(${p.x}px, ${p.y}px) ${n.kay}`;
   }
 
@@ -307,11 +304,11 @@
     return n;
   }
 
-  function goster(n, acik) {
-    if (n.acik === acik) { if (acik) konumla(n); return; }
+  function goster(n, acik, p) {
+    if (n.acik === acik) { if (acik) konumla(n, p); return; }
     n.acik = acik;
     n.el.classList.toggle('gizli', !acik);
-    if (acik) konumla(n);
+    if (acik) konumla(n, p);
   }
 
   const ekranda = (c, ust = 0) => {
@@ -789,20 +786,20 @@
   // Görüş piramidi ve hücre merkezinde bir metrenin ekrandaki boyu (CSS pikseli; kamera hücrenin içindeyse çok büyük)
   function hucreOlcegi(m, en, boy, oran) {
     const { s: [s0, s1, , s3], kure } = gorusPiramidi(m);
-    const ndc = (x, y, z) => {
-      const w = s3[0] * x + s3[1] * y + s3[2] * z + s3[3];
-      return [(s0[0] * x + s0[1] * y + s0[2] * z + s0[3]) / w, (s1[0] * x + s1[1] * y + s1[2] * z + s1[3]) / w, w];
-    };
     const olcek = (h) => {
       const [x, y, z] = h.m;
-      const c = ndc(x, y, z);
-      if (c[2] <= h.r * 0.02) return { pm: 1e3, derin: 0 };
-      let pm = 0;
-      for (const [dx, dy, dz] of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
-        const d = ndc(x + dx, y + dy, z + dz);
-        pm = Math.max(pm, Math.hypot((d[0] - c[0]) * en, (d[1] - c[1]) * boy) / 2);
+      const w = s3[0]*x + s3[1]*y + s3[2]*z + s3[3];
+      if (w <= h.r * 0.02) return { pm: 1e3, derin: 0 };
+      const u = (s0[0]*x + s0[1]*y + s0[2]*z + s0[3]) / w;
+      const v = (s1[0]*x + s1[1]*y + s1[2]*z + s1[3]) / w;
+      // Birim adımın izdüşümünü ara vektörler oluşturmadan hesapla.
+      let max2 = 0;
+      for (let i = 0; i < 3; i++) {
+        const dx = (s0[i] - u*s3[i])*en, dy = (s1[i] - v*s3[i])*boy;
+        const d = w + s3[i];
+        max2 = Math.max(max2, (dx*dx + dy*dy)/(d*d));
       }
-      return { pm: pm / oran, derin: c[2] };   // CSS pikseli: yüksek DPR'de ayrıntı artmasın
+      return { pm: Math.sqrt(max2)/(2*oran), derin: w };
     };
     return { kure, olcek };
   }
@@ -969,15 +966,12 @@
       oz(4, 1, gl.UNSIGNED_SHORT, false, 14);
       oz(5, 2, gl.SHORT, false, 16);
       gl.bindVertexArray(null);
-      // yerel eksenler (doğu, kuzey, yukarı; metre) -> mercator. Arazi varken mutlak yükseklikte (M.taban), yokken
-      // MapLibre zemini 0 m'dir: modeller oraya iner
-      const eksen = (yukseklik) => {
-        const c = maplibregl.MercatorCoordinate.fromLngLat({ lng: M.merkez[0], lat: M.merkez[1] }, yukseklik);
-        const s = c.meterInMercatorCoordinateUnits();
-        return [s, 0, 0, 0, 0, -s, 0, 0, 0, 0, s, 0, c.x, c.y, c.z, 1];
-      };
-      this.yerelArazi = eksen(M.taban);
-      this.yerelDuz = eksen(0);
+      // Paket XY için WGS84 çevresini kullanır. Z ise MapLibre'nin
+      // kamera merkezindeki metre ölçeğiyle her karede hesaplanır.
+      const c = maplibregl.MercatorCoordinate.fromLngLat(M.merkez);
+      const s = 1 / (40075016.686 * Math.cos(M.merkez[1] * Math.PI / 180));
+      this.yerel = [s, 0, 0, 0, 0, -s, 0, 0, 0, 0, 0, 0, c.x, c.y, 0, 1];
+      this.matris = new Float32Array(16);
       this.opak = M.opak;
       this.cam = M.cam;
       this.hazir = true;
@@ -1058,8 +1052,9 @@
     },
     render(gl, args) {
       if (!this.hazir || !this.gorunur) return;
-      const a = args.defaultProjectionData.mainMatrix, b = duzZemin ? this.yerelDuz : this.yerelArazi;
-      const m = new Float32Array(16);
+      const a = args.defaultProjectionData.mainMatrix, b = this.yerel, m = this.matris;
+      b[10] = harita.transform.pixelsPerMeter / harita.transform.worldSize;
+      b[14] = duzZemin ? 0 : window.IKIZ_MODEL.taban * b[10];
       for (let i = 0; i < 4; i++) {
         for (let j = 0; j < 4; j++) {
           m[i * 4 + j] = a[j] * b[i * 4] + a[j + 4] * b[i * 4 + 1] + a[j + 8] * b[i * 4 + 2] + a[j + 12] * b[i * 4 + 3];
@@ -1206,9 +1201,9 @@
     const dolu = [];
     for (const e of etiketler) {
       const asgari = e.y.haritaId === 297 ? 16.6 : GENEL_AD.test(e.y.ad) ? 16.6 : e.y.t === 'kampus' ? 14 : e.y.t === 'yeme' ? 15.8 : e.y.t === 'giris' ? 16.2 : 16.4;
-      let ac = etiketAcik && (cevreAcik || e.y.t !== 'cevre') && z >= asgari && ekranda(e.y.c, 40);
+      const nokta = etiketAcik && (cevreAcik || e.y.t !== 'cevre') && z >= asgari ? izdusus(e.n) : null;
+      let ac = !!nokta && nokta.x > 0 && nokta.x < innerWidth && nokta.y > 40 && nokta.y < innerHeight;
       if (ac) {
-        const nokta = izdusus(e.n);
         // büyük ekranda etiket yazısı büyür (ikiz.css): çakışma kutusu da büyür
         const o = innerWidth >= 2400 ? 1.6 : innerWidth >= 1600 ? 1.25 : 1;
         const g = Math.min(170, e.yazi.textContent.length * 6.9 + 16) * o / 2 + 3;
@@ -1216,7 +1211,7 @@
         ac = e.y.ad === seciliAd || !dolu.some((d) => k.x0 < d.x1 && k.x1 > d.x0 && k.y0 < d.y1 && k.y1 > d.y0);
         if (ac) dolu.push(k);
       }
-      goster(e.n, ac);
+      goster(e.n, ac, nokta);
       e.el.classList.toggle('secili', e.y.ad === seciliAd);
     }
     isaretleriSeyrelt();
@@ -1686,11 +1681,12 @@
   let seyreltmeZaman = 0, gorusZaman = 0;
   harita.on('move', () => {
     gostergeyiYaz();
-    for (const n of noktalar) if (n.acik) konumla(n);
     const t = performance.now();
     if (t - seyreltmeZaman > 220) {
       seyreltmeZaman = t;
       etiketleriSeyrelt();
+    } else {
+      for (const n of noktalar) if (n.acik) konumla(n);
     }
     // görüş dörtgeni mini haritayı yeniden çizdirir ve veriyi işçiye yollar: her karede değil
     if (t - gorusZaman > 250) {
@@ -1963,21 +1959,9 @@
     harita.once('load', () => diliUygula(dil));   // künye kaynakları ancak yüklenince var
   }
 
-  // Arazi ağı: yükselti z14 paftalarından geliyor; 128×128 ağ verinin çözünürlüğünden sık, kare başına birkaç ms boşa
-  // gidiyordu. 64×64 ağ ~15 m aralıklı, kampüsün yumuşak eğimini aynı veriyor. Arazi bazen 'load'dan sonra kurulur.
-  function araziAginiSeyrelt() {
-    const t = harita.terrain;
-    if (!t || !(t.meshSize > 64)) return;
-    t.meshSize = 64;
-    t._meshCache = {};
-    harita.triggerRepaint();
-  }
-  harita.on('terrain', araziAginiSeyrelt);
-
   harita.on('load', () => {
     window.IkizZemin.doku(harita);
     harita.addLayer(model);
-    araziAginiSeyrelt();
     // açılış: kampüsün tamamı, ekran boyutu ne olursa olsun
     kampusKamerasi();
     acilisBitis = performance.now() + (azHareket ? 0 : 2800);
